@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Amazon Power Tools
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.2.0
+// @version      0.2.1
 // @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
 // @author       ricardossilvestre
 // @match        https://www.amazon.co.uk/*
@@ -20,6 +20,7 @@
 (function () {
   'use strict';
 
+  const APT_VERSION = '0.2.1';
   const SLOT_SEL = 'div.s-main-slot';
   const ITEM_SEL = 'div[data-component-type="s-search-result"]';
 
@@ -308,11 +309,16 @@
   // ---------- toolbar ----------
 
   function injectToolbar() {
-    if (document.getElementById('apt-toolbar')) return;
+    const existing = document.getElementById('apt-toolbar');
+    if (existing) {
+      if (existing.dataset.aptv === APT_VERSION) return;
+      existing.remove(); // stale toolbar from an older version: replace it
+    }
     const slot = document.querySelector(SLOT_SEL);
     if (!slot) return;
     const bar = document.createElement('div');
     bar.id = 'apt-toolbar';
+    bar.dataset.aptv = APT_VERSION;
     bar.style.cssText =
       'display:flex;align-items:center;justify-content:flex-end;padding:6px 10px;margin:4px 0;' +
       'background:#fff;border:1px solid #D5D9D9;border-radius:8px;font-family:inherit;';

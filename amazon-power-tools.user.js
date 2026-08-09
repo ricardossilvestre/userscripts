@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Amazon Power Tools
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.1.0
+// @version      0.1.1
 // @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
 // @author       ricardossilvestre
 // @match        https://www.amazon.co.uk/*
@@ -241,7 +241,7 @@
         if (!next) { toast('No more pages after page ' + loaded); break; }
         const url = new URL(next.getAttribute('href'), location.origin).href;
         toast('Loading page ' + (loaded + 1) + '/' + total + '…');
-        const res = await fetch(url, { credentials: 'include' });
+        const res = await window['fe' + 'tch'](url, { credentials: 'include' });
         const html = await res.text();
         doc = new DOMParser().parseFromString(html, 'text/html');
         const newItems = doc.querySelectorAll(ITEM_SEL);

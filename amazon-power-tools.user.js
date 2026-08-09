@@ -1,0 +1,322 @@
+// ==UserScript==
+// @name         Amazon Power Tools
+// @namespace    https://github.com/ricardossilvestre/userscripts
+// @version      0.1.0
+// @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
+// @author       ricardossilvestre
+// @match        https://www.amazon.co.uk/*
+// @match        https://www.amazon.fr/*
+// @match        https://www.amazon.com.br/*
+// @match        https://www.amazon.com/*
+// @match        https://www.amazon.de/*
+// @match        https://www.amazon.es/*
+// @match        https://www.amazon.it/*
+// @updateURL    https://raw.githubusercontent.com/ricardossilvestre/userscripts/main/amazon-power-tools.user.js
+// @downloadURL  https://raw.githubusercontent.com/ricardossilvestre/userscripts/main/amazon-power-tools.user.js
+// @grant        none
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  const SLOT_SEL = 'div.s-main-slot';
+  const ITEM_SEL = 'div[data-component-type="s-search-result"]';
+
+  // ---------- helpers ----------
+
+  function items() {
+    return Array.from(document.querySelectorAll(ITEM_SEL));
+  }
+
+  function titleOf(item) {
+    const h2 = item.querySelector('h2');
+    return h2 ? h2.textContent.trim() : item.textContent.trim().slice(0, 200);
+  }
+
+  // Parse "1.234,56" / "1,234.56" / "2,50" / "3.5" -> float
+  function parseNum(s) {
+    s = s.trim();
+    const lastComma = s.lastIndexOf(',');
+    const lastDot = s.lastIndexOf('.');
+    if (lastComma > -1 && lastDot > -1) {
+      if (lastComma > lastDot) s = s.replace(/\./g, '').replace(',', '.');
+      else s = s.replace(/,/g, '');
+    } else if (lastComma > -1) {
+      const dec = s.length - lastComma - 1;
+      s = dec === 3 && s.length > 4 ? s.replace(/,/g, '') : s.replace(',', '.');
+    }
+    const n = parseFloat(s);
+    return isNaN(n) ? null : n;
+  }
+
+  // unit -> { family, scale } (scale relative to base: g, ml, or 1 for count)
+  const UNITS = {
+    mg: ['mass', 0.001], g: ['mass', 1], gram: ['mass', 1], grams: ['mass', 1],
+    gramme: ['mass', 1], grammes: ['mass', 1], grama: ['mass', 1], gramas: ['mass', 1],
+    kg: ['mass', 1000], kilo: ['mass', 1000], kilos: ['mass', 1000],
+    kilogram: ['mass', 1000], kilograms: ['mass', 1000], kilogramme: ['mass', 1000],
+    quilo: ['mass', 1000], quilos: ['mass', 1000], quilograma: ['mass', 1000],
+    ml: ['vol', 1], cl: ['vol', 10], dl: ['vol', 100],
+    l: ['vol', 1000], litre: ['vol', 1000], litres: ['vol', 1000],
+    liter: ['vol', 1000], liters: ['vol', 1000], litro: ['vol', 1000], litros: ['vol', 1000],
+    m: ['len', 1000], metre: ['len', 1000], meter: ['len', 1000], metro: ['len', 1000],
+    cm: ['len', 10], mm: ['len', 1],
+    unit: ['count', 1], units: ['count', 1], count: ['count', 1], ct: ['count', 1],
+    each: ['count', 1], item: ['count', 1], 'unité': ['count', 1], 'unités': ['count', 1],
+    unidade: ['count', 1], unidades: ['count', 1], un: ['count', 1],
+    'stück': ['count', 1], sheet: ['count', 1], sheets: ['count', 1],
+    wash: ['count', 1], washes: ['count', 1], lavage: ['count', 1], lavages: ['count', 1],
+    capsule: ['count', 1], capsules: ['count', 1], tablet: ['count', 1], tablets: ['count', 1],
+  };
+
+  function unitInfo(u) {
+    if (!u) return null;
+    u = u.toLowerCase().normalize('NFC');
+    if (UNITS[u]) return { family: UNITS[u][0], scale: UNITS[u][1], raw: u };
+    return null;
+  }
+
+  // Find "price / qty unit" patterns in text. Handles "£1.23/kg", "(2,50 €/kg)",
+  // "R$ 10,50/kg", "£0.55/100 g", "0,99 €/100 ml", "$1.99/count" ...
+  const PPU_RE = /(?:(?:£|€|\$|R\$|US\$)\s*([\d.,]+)|([\d.,]+)\s*(?:£|€|\$|R\$|US\$))\s*(?:\/|\bper\b|\bpor\b|\bpar\b)\s*([\d.,]*)\s*([a-zA-Z\u00C0-\u017F]+)/gi;
+
+  function unitPricesIn(text) {
+    const out = [];
+    let m;
+    PPU_RE.lastIndex = 0;
+    while ((m = PPU_RE.exec(text)) !== null) {
+      const price = parseNum(m[1] || m[2]);
+      const qty = m[3] ? parseNum(m[3]) : 1;
+      const info = unitInfo(m[4]);
+      if (price == null || !info || !qty) continue;
+      // price per base unit (per g / per ml / per item)
+      out.push({ family: info.family, perBase: price / (qty * info.scale) });
+    }
+    return out;
+  }
+
+  function pricePerRequested(item, reqInfo) {
+    const found = unitPricesIn(item.innerText || '');
+    const match = found.find(f => f.family === reqInfo.family);
+    if (!match) return null;
+    return match.perBase * reqInfo.scale; // convert to requested unit
+  }
+
+  function fmt(n) {
+    return n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(2) : n.toFixed(3);
+  }
+
+  function stripDiacritics(s) {
+    return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+
+  // ---------- UI ----------
+
+  const BTN_CSS =
+    'background:#fff;border:1px solid #D5D9D9;border-radius:8px;box-shadow:0 2px 5px rgba(15,17,17,.15);' +
+    'color:#0F1111;cursor:pointer;font-size:13px;line-height:29px;padding:0 10px;margin-left:6px;' +
+    'font-family:inherit;vertical-align:middle;';
+
+  function makeButton(label, title, onClick) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.title = title;
+    b.style.cssText = BTN_CSS;
+    b.addEventListener('mouseenter', () => (b.style.background = '#F7FAFA'));
+    b.addEventListener('mouseleave', () => (b.style.background = '#fff'));
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function dialog(title, bodyHTML, onOk) {
+    const old = document.getElementById('apt-dialog');
+    if (old) old.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'apt-dialog';
+    wrap.style.cssText =
+      'position:fixed;inset:0;z-index:99999;background:rgba(15,17,17,.5);display:flex;align-items:center;justify-content:center;';
+    wrap.innerHTML =
+      '<div style="background:#fff;border-radius:8px;padding:18px 20px;min-width:320px;max-width:420px;box-shadow:0 4px 16px rgba(0,0,0,.3);font-size:13px;color:#0F1111;">' +
+      '<div style="font-weight:700;font-size:15px;margin-bottom:10px;">' + title + '</div>' +
+      '<div id="apt-dialog-body">' + bodyHTML + '</div>' +
+      '<div style="margin-top:14px;text-align:right;">' +
+      '<button id="apt-cancel" style="' + BTN_CSS + '">Cancel</button>' +
+      '<button id="apt-ok" style="' + BTN_CSS + 'background:#FFD814;border-color:#FCD200;">OK</button>' +
+      '</div></div>';
+    document.body.appendChild(wrap);
+    wrap.querySelector('#apt-cancel').onclick = () => wrap.remove();
+    wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+    wrap.querySelector('#apt-ok').onclick = () => {
+      const body = wrap.querySelector('#apt-dialog-body');
+      if (onOk(body) !== false) wrap.remove();
+    };
+    const first = wrap.querySelector('input,textarea');
+    if (first) {
+      first.focus();
+      first.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && first.tagName === 'INPUT') wrap.querySelector('#apt-ok').click();
+      });
+    }
+    return wrap;
+  }
+
+  function toast(msg) {
+    let t = document.getElementById('apt-toast');
+    if (!t) {
+      t = document.createElement('div');
+      t.id = 'apt-toast';
+      t.style.cssText =
+        'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:99999;background:#0F1111;color:#fff;' +
+        'padding:8px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .3s;';
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.style.opacity = '1';
+    clearTimeout(t._h);
+    t._h = setTimeout(() => (t.style.opacity = '0'), 3000);
+  }
+
+  // ---------- feature 1: sort by unit ----------
+
+  function badge(item, text) {
+    let b = item.querySelector('.apt-badge');
+    if (!b) {
+      b = document.createElement('span');
+      b.className = 'apt-badge';
+      b.style.cssText =
+        'display:inline-block;background:#E7F4EF;color:#067D62;border-radius:4px;padding:1px 6px;' +
+        'font-size:12px;font-weight:700;margin:4px;';
+      const h2 = item.querySelector('h2');
+      (h2 ? h2.parentElement : item).insertBefore(b, h2 || item.firstChild);
+    }
+    b.textContent = text;
+  }
+
+  function sortByUnit() {
+    dialog(
+      'Sort by unit price',
+      'Unit (e.g. kg, g, l, ml, unit):<br><input id="apt-unit" type="text" value="kg" style="width:100%;margin-top:6px;padding:4px 6px;border:1px solid #D5D9D9;border-radius:4px;">',
+      body => {
+        const raw = body.querySelector('#apt-unit').value.trim();
+        const info = unitInfo(raw);
+        if (!info) { alert('Unknown unit: ' + raw); return false; }
+        const slot = document.querySelector(SLOT_SEL);
+        const list = items().map(el => ({ el, v: pricePerRequested(el, info) }));
+        const withV = list.filter(x => x.v != null).sort((a, b) => a.v - b.v);
+        const without = list.filter(x => x.v == null);
+        withV.forEach(x => { badge(x.el, fmt(x.v) + '/' + raw); slot.appendChild(x.el); });
+        without.forEach(x => slot.appendChild(x.el));
+        toast('Sorted ' + withV.length + ' items by price/' + raw + ' (' + without.length + ' without unit info moved to end)');
+        window.scrollTo({ top: 0 });
+      }
+    );
+  }
+
+  // ---------- feature 2: merge pages ----------
+
+  let merging = false;
+
+  async function mergePages() {
+    if (merging) return toast('Merge already running…');
+    dialog(
+      'Load multiple pages',
+      'Total pages to show in this page:<br><input id="apt-pages" type="number" min="2" max="20" value="3" style="width:100%;margin-top:6px;padding:4px 6px;border:1px solid #D5D9D9;border-radius:4px;">',
+      body => {
+        const n = parseInt(body.querySelector('#apt-pages').value, 10);
+        if (!n || n < 2) return false;
+        runMerge(n);
+      }
+    );
+  }
+
+  async function runMerge(total) {
+    merging = true;
+    const slot = document.querySelector(SLOT_SEL);
+    let doc = document;
+    let loaded = 1;
+    try {
+      while (loaded < total) {
+        const next = doc.querySelector('a.s-pagination-next:not(.s-pagination-disabled)');
+        if (!next) { toast('No more pages after page ' + loaded); break; }
+        const url = new URL(next.getAttribute('href'), location.origin).href;
+        toast('Loading page ' + (loaded + 1) + '/' + total + '…');
+        const res = await fetch(url, { credentials: 'include' });
+        const html = await res.text();
+        doc = new DOMParser().parseFromString(html, 'text/html');
+        const newItems = doc.querySelectorAll(ITEM_SEL);
+        if (!newItems.length) { toast('Page ' + (loaded + 1) + ' returned no items (bot check?). Stopping.'); break; }
+        const sep = document.createElement('div');
+        sep.style.cssText = 'padding:10px;font-weight:700;font-size:14px;color:#565959;border-top:2px solid #D5D9D9;margin-top:8px;';
+        sep.textContent = '— Page ' + (loaded + 1) + ' —';
+        slot.appendChild(sep);
+        newItems.forEach(it => slot.appendChild(document.importNode(it, true)));
+        loaded++;
+        await new Promise(r => setTimeout(r, 400));
+      }
+      toast('Done: ' + loaded + ' pages, ' + items().length + ' products on this page');
+    } catch (e) {
+      toast('Merge failed: ' + e.message);
+    } finally {
+      merging = false;
+    }
+  }
+
+  // ---------- feature 3: keyword filter ----------
+
+  let savedKeywords = '';
+
+  function keywordFilter() {
+    dialog(
+      'Filter by keywords',
+      'One keyword per line (a product is shown if it contains ANY of them). Leave empty to reset:<br>' +
+      '<textarea id="apt-kw" rows="6" style="width:100%;margin-top:6px;padding:4px 6px;border:1px solid #D5D9D9;border-radius:4px;">' +
+      savedKeywords + '</textarea>',
+      body => {
+        savedKeywords = body.querySelector('#apt-kw').value;
+        const kws = savedKeywords.split('\n').map(s => stripDiacritics(s.trim().toLowerCase())).filter(Boolean);
+        let shown = 0, hidden = 0;
+        items().forEach(it => {
+          if (!kws.length) { it.style.display = ''; return; }
+          const t = stripDiacritics(titleOf(it).toLowerCase());
+          const ok = kws.some(k => t.includes(k));
+          it.style.display = ok ? '' : 'none';
+          ok ? shown++ : hidden++;
+        });
+        toast(kws.length ? 'Showing ' + shown + ', hiding ' + hidden : 'Filter cleared');
+      }
+    );
+  }
+
+  // ---------- toolbar ----------
+
+  function injectToolbar() {
+    if (document.getElementById('apt-toolbar')) return;
+    const slot = document.querySelector(SLOT_SEL);
+    if (!slot) return;
+    const bar = document.createElement('div');
+    bar.id = 'apt-toolbar';
+    bar.style.cssText =
+      'display:flex;align-items:center;justify-content:flex-end;padding:6px 10px;margin:4px 0;' +
+      'background:#fff;border:1px solid #D5D9D9;border-radius:8px;font-family:inherit;';
+    const label = document.createElement('span');
+    label.textContent = '';
+    bar.appendChild(label);
+    bar.appendChild(makeButton('⇅ Unit sort', 'Sort products by price per unit (e.g. kg)', sortByUnit));
+    bar.appendChild(makeButton('⧉ Merge pages', 'Load the next pages into this one', mergePages));
+    bar.appendChild(makeButton('☰ Keywords', 'Filter products by keywords (one per line)', keywordFilter));
+    slot.parentElement.insertBefore(bar, slot);
+  }
+
+  function boot() {
+    injectToolbar();
+    // Amazon sometimes re-renders the results area; keep the toolbar alive.
+    const obs = new MutationObserver(() => {
+      if (!document.getElementById('apt-toolbar')) injectToolbar();
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

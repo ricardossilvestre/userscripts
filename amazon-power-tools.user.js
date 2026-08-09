@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Amazon Power Tools
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.1.1
+// @version      0.2.0
 // @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
 // @author       ricardossilvestre
 // @match        https://www.amazon.co.uk/*
@@ -201,12 +201,19 @@
         const raw = body.querySelector('#apt-unit').value.trim();
         const info = unitInfo(raw);
         if (!info) { alert('Unknown unit: ' + raw); return false; }
-        const slot = document.querySelector(SLOT_SEL);
         const list = items().map(el => ({ el, v: pricePerRequested(el, info) }));
+        if (!list.length) { toast('No products found'); return; }
         const withV = list.filter(x => x.v != null).sort((a, b) => a.v - b.v);
         const without = list.filter(x => x.v == null);
-        withV.forEach(x => { badge(x.el, fmt(x.v) + '/' + raw); slot.appendChild(x.el); });
-        without.forEach(x => slot.appendChild(x.el));
+        // Re-insert at the position of the first result so products stay in the
+        // results section (above Related searches / pagination widgets).
+        const container = list[0].el.parentElement;
+        const anchor = document.createElement('div');
+        anchor.style.display = 'none';
+        container.insertBefore(anchor, list[0].el);
+        withV.forEach(x => { badge(x.el, fmt(x.v) + '/' + raw); container.insertBefore(x.el, anchor); });
+        without.forEach(x => container.insertBefore(x.el, anchor));
+        anchor.remove();
         toast('Sorted ' + withV.length + ' items by price/' + raw + ' (' + without.length + ' without unit info moved to end)');
         window.scrollTo({ top: 0 });
       }
@@ -233,6 +240,15 @@
   async function runMerge(total) {
     merging = true;
     const slot = document.querySelector(SLOT_SEL);
+    // Anchor right after the last existing result so appended pages land in the
+    // results section, not below Amazon's trailing widgets.
+    const existing = items();
+    const lastItem = existing[existing.length - 1];
+    const container = lastItem ? lastItem.parentElement : slot;
+    const anchor = document.createElement('div');
+    anchor.style.display = 'none';
+    if (lastItem && lastItem.nextSibling) container.insertBefore(anchor, lastItem.nextSibling);
+    else container.appendChild(anchor);
     let doc = document;
     let loaded = 1;
     try {
@@ -249,8 +265,8 @@
         const sep = document.createElement('div');
         sep.style.cssText = 'padding:10px;font-weight:700;font-size:14px;color:#565959;border-top:2px solid #D5D9D9;margin-top:8px;';
         sep.textContent = '— Page ' + (loaded + 1) + ' —';
-        slot.appendChild(sep);
-        newItems.forEach(it => slot.appendChild(document.importNode(it, true)));
+        container.insertBefore(sep, anchor);
+        newItems.forEach(it => container.insertBefore(document.importNode(it, true), anchor));
         loaded++;
         await new Promise(r => setTimeout(r, 400));
       }
@@ -258,6 +274,7 @@
     } catch (e) {
       toast('Merge failed: ' + e.message);
     } finally {
+      anchor.remove();
       merging = false;
     }
   }

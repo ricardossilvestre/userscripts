@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Media Arrow Keys
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.2.1
+// @version      0.3.0
 // @description  Navigate to the next/previous media item on X (Twitter) with the arrow keys, across tweets.
 // @author       ricardossilvestre
 // @match        https://x.com/*
@@ -66,28 +66,42 @@
     t._h = setTimeout(() => (t.style.opacity = '0'), 1500);
   }
 
-  // After jumping to a media item, make sure a video (if any) starts playing.
+  // After jumping to a media item, make sure a video (if any) plays with sound.
   function autoplay(tries) {
     if (tries <= 0) return;
     const scope = document.querySelector('[role="dialog"]') || document;
     const video = scope.querySelector('video');
-    if (video) {
-      if (video.paused) {
-        const p = video.play();
-        if (p && p.catch) {
-          p.catch(() => {
-            // Autoplay with sound blocked: try X's play button, then muted.
-            const btn = scope.querySelector('[data-testid="playButton"], [aria-label="Play"]');
-            if (btn) { btn.click(); return; }
-            video.muted = true;
-            video.play().catch(() => {});
-          });
-        }
-        return;
-      }
-      return; // already playing
+    const playBtn = scope.querySelector('[data-testid="playButton"], [aria-label="Play"]');
+
+    if (!video) {
+      // Some videos mount only a preview with a play button: click it, then
+      // keep polling so we can unmute once the <video> appears.
+      if (playBtn) playBtn.click();
+      setTimeout(() => autoplay(tries - 1), 250);
+      return;
     }
-    setTimeout(() => autoplay(tries - 1), 250);
+
+    // Always with sound.
+    video.muted = false;
+    video.volume = 1;
+
+    if (video.paused) {
+      const p = video.play();
+      if (p && p.catch) {
+        p.catch(() => {
+          // Unmuted play refused (no user activation): use X's own button,
+          // else play muted rather than not at all, and keep trying to unmute.
+          if (playBtn) playBtn.click();
+          else { video.muted = true; video.play().catch(() => {}); }
+        });
+      }
+    }
+
+    // X's player sometimes re-applies its saved mute state a moment later.
+    setTimeout(() => {
+      const v = (document.querySelector('[role="dialog"]') || document).querySelector('video');
+      if (v && !v.paused && v.muted) { v.muted = false; v.volume = 1; }
+    }, 600);
   }
 
   function go(dir) {

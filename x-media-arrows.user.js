@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Media Arrow Keys
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.1.0
+// @version      0.2.0
 // @description  Navigate to the next/previous media item on X (Twitter) with the arrow keys, across tweets.
 // @author       ricardossilvestre
 // @match        https://x.com/*
@@ -66,6 +66,30 @@
     t._h = setTimeout(() => (t.style.opacity = '0'), 1500);
   }
 
+  // After jumping to a media item, make sure a video (if any) starts playing.
+  function autoplay(tries) {
+    if (tries <= 0) return;
+    const scope = document.querySelector('[role="dialog"]') || document;
+    const video = scope.querySelector('video');
+    if (video) {
+      if (video.paused) {
+        const p = video.play();
+        if (p && p.catch) {
+          p.catch(() => {
+            // Autoplay with sound blocked: try X's play button, then muted.
+            const btn = scope.querySelector('[data-testid="playButton"], [aria-label="Play"]');
+            if (btn) { btn.click(); return; }
+            video.muted = true;
+            video.play().catch(() => {});
+          });
+        }
+        return;
+      }
+      return; // already playing
+    }
+    setTimeout(() => autoplay(tries - 1), 250);
+  }
+
   function go(dir) {
     const cur = location.pathname;
     if (!PHOTO_RE.test(cur)) return false;
@@ -84,6 +108,7 @@
     }
     target.el.click();
     toast((idx + dir + 1) + ' / ' + list.length);
+    setTimeout(() => autoplay(8), 300); // retry up to ~2s while the player mounts
     return true;
   }
 

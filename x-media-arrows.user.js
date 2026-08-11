@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Media Arrow Keys
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.2.0
+// @version      0.2.1
 // @description  Navigate to the next/previous media item on X (Twitter) with the arrow keys, across tweets.
 // @author       ricardossilvestre
 // @match        https://x.com/*
@@ -112,9 +112,10 @@
     return true;
   }
 
-  document.addEventListener(
-    'keydown',
-    e => {
+  // If an older version of this script already bound a listener (SPA page that
+  // outlived an update, or live re-injection), detach it before adding ours.
+  if (window.__xmaOff) { try { window.__xmaOff(); } catch (e) {} }
+  const onKeydown = e => {
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if (isTyping(e.target)) return;
@@ -124,7 +125,7 @@
         e.preventDefault();
         e.stopImmediatePropagation(); // preempt X's own within-tweet handler
       }
-    },
-    true
-  );
+  };
+  document.addEventListener('keydown', onKeydown, true);
+  window.__xmaOff = () => document.removeEventListener('keydown', onKeydown, true);
 })();

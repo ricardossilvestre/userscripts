@@ -1,0 +1,105 @@
+// ==UserScript==
+// @name         X Media Arrow Keys
+// @namespace    https://github.com/ricardossilvestre/userscripts
+// @version      0.1.0
+// @description  Navigate to the next/previous media item on X (Twitter) with the arrow keys, across tweets.
+// @author       ricardossilvestre
+// @match        https://x.com/*
+// @match        https://twitter.com/*
+// @updateURL    https://raw.githubusercontent.com/ricardossilvestre/userscripts/main/x-media-arrows.user.js
+// @downloadURL  https://raw.githubusercontent.com/ricardossilvestre/userscripts/main/x-media-arrows.user.js
+// @grant        none
+// @run-at       document-idle
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  const PHOTO_RE = /^\/([^/]+)\/status\/(\d+)\/(photo|video)\/(\d+)$/;
+
+  function isTyping(el) {
+    return el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+  }
+
+  // Ordered list of media links in the page behind the lightbox (media grid or
+  // timeline). Excludes links inside the lightbox dialog itself.
+  function mediaLinks() {
+    const anchors = Array.from(document.querySelectorAll('a[href*="/status/"]'));
+    const out = [];
+    const seen = new Set();
+    for (const a of anchors) {
+      let path;
+      try { path = new URL(a.href).pathname; } catch (e) { continue; }
+      if (!PHOTO_RE.test(path)) continue;
+      if (a.closest('[role="dialog"]')) continue; // inside the lightbox
+      if (seen.has(path)) continue;
+      seen.add(path);
+      out.push({ path, el: a });
+    }
+    return out;
+  }
+
+  function nativeNav(dir) {
+    // X's own in-tweet carousel buttons, if present.
+    const sel = dir > 0
+      ? '[data-testid="Carousel-NavRight"], [aria-label="Next slide"]'
+      : '[data-testid="Carousel-NavLeft"], [aria-label="Previous slide"]';
+    const btn = document.querySelector(sel);
+    if (btn) { btn.click(); return true; }
+    return false;
+  }
+
+  function toast(msg) {
+    let t = document.getElementById('xma-toast');
+    if (!t) {
+      t = document.createElement('div');
+      t.id = 'xma-toast';
+      t.style.cssText =
+        'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:2147483647;' +
+        'background:#000;color:#fff;border:1px solid #333;padding:6px 14px;border-radius:9999px;' +
+        'font:13px -apple-system,system-ui,sans-serif;opacity:0;transition:opacity .3s;pointer-events:none;';
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.style.opacity = '1';
+    clearTimeout(t._h);
+    t._h = setTimeout(() => (t.style.opacity = '0'), 1500);
+  }
+
+  function go(dir) {
+    const cur = location.pathname;
+    if (!PHOTO_RE.test(cur)) return false;
+    const list = mediaLinks();
+    const idx = list.findIndex(x => x.path === cur);
+    if (idx === -1) {
+      // Opened outside a media grid: let X's own carousel handle it if it can.
+      return nativeNav(dir);
+    }
+    const target = list[idx + dir];
+    if (!target) {
+      // Try to trigger lazy-loading of more grid items, then give feedback.
+      window.scrollBy(0, dir > 0 ? 800 : -800);
+      toast(dir > 0 ? 'End of loaded media (scrolling to load more…)' : 'Start of media');
+      return true;
+    }
+    target.el.click();
+    toast((idx + dir + 1) + ' / ' + list.length);
+    return true;
+  }
+
+  document.addEventListener(
+    'keydown',
+    e => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (isTyping(e.target)) return;
+      if (!PHOTO_RE.test(location.pathname)) return;
+      const handled = go(e.key === 'ArrowRight' ? 1 : -1);
+      if (handled) {
+        e.preventDefault();
+        e.stopImmediatePropagation(); // preempt X's own within-tweet handler
+      }
+    },
+    true
+  );
+})();

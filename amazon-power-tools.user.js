@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Amazon Power Tools
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.3.2
+// @version      0.3.3
 // @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
 // @author       ricardossilvestre
 // @match        https://www.amazon.co.uk/*
@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  const APT_VERSION = '0.3.2';
+  const APT_VERSION = '0.3.3';
   const SLOT_SEL = 'div.s-main-slot';
   const ITEM_SEL = 'div[data-component-type="s-search-result"]';
 
@@ -80,7 +80,7 @@
 
   // Find "price / qty unit" patterns in text. Handles "£1.23/kg", "(2,50 €/kg)",
   // "R$ 10,50/kg", "£0.55/100 g", "0,99 €/100 ml", "$1.99/count" ...
-  const PPU_RE = /(?:(?:£|€|\$|R\$|US\$)\s*([\d.,]+)|([\d.,]+)\s*(?:£|€|\$|R\$|US\$))\s*(?:\/|\bper\b|\bpor\b|\bpar\b)\s*([\d.,]*)\s*([a-zA-Z\u00C0-\u017F]+)/gi;
+  const PPU_RE = /(?:(?:£|€|\$|R\$|US\$|EUR|GBP|USD|BRL)\s*([\d.,]+)|([\d.,]+)\s*(?:£|€|\$|R\$|US\$|EUR|GBP|USD|BRL))\s*(?:\/|\bper\b|\bpor\b|\bpar\b)\s*([\d.,]*)\s*([a-zA-Z\u00C0-\u017F]+)/gi;
 
   function unitPricesIn(text) {
     const out = [];

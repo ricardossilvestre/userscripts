@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Amazon Power Tools
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.3.0
+// @version      0.3.1
 // @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
 // @author       ricardossilvestre
 // @match        https://www.amazon.co.uk/*
@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  const APT_VERSION = '0.3.0';
+  const APT_VERSION = '0.3.1';
   const SLOT_SEL = 'div.s-main-slot';
   const ITEM_SEL = 'div[data-component-type="s-search-result"]';
 
@@ -287,8 +287,9 @@
   function priceOf(item) {
     const el = item.querySelector('.a-price .a-offscreen') || item.querySelector('.a-price');
     if (!el) return null;
-    const txt = el.textContent.replace(/£|€|\$|R\$|US\$/g, '').trim();
-    return parseNum(txt);
+    // Grab the numeric part regardless of currency notation ("£3.51", "EUR 15,78", "R$ 21,80")
+    const m = el.textContent.match(/\d[\d.,]*/);
+    return m ? parseNum(m[0]) : null;
   }
 
   function sortByPrice(btn) {

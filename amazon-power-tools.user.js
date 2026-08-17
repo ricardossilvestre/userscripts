@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Amazon Power Tools
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.2.1
+// @version      0.3.0
 // @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
 // @author       ricardossilvestre
 // @match        https://www.amazon.co.uk/*
@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  const APT_VERSION = '0.2.1';
+  const APT_VERSION = '0.3.0';
   const SLOT_SEL = 'div.s-main-slot';
   const ITEM_SEL = 'div[data-component-type="s-search-result"]';
 
@@ -280,6 +280,39 @@
     }
   }
 
+  // ---------- feature 4: price sort (low/high toggle) ----------
+
+  let priceAsc = true;
+
+  function priceOf(item) {
+    const el = item.querySelector('.a-price .a-offscreen') || item.querySelector('.a-price');
+    if (!el) return null;
+    const txt = el.textContent.replace(/£|€|\$|R\$|US\$/g, '').trim();
+    return parseNum(txt);
+  }
+
+  function sortByPrice(btn) {
+    const list = items().map(el => ({ el, v: priceOf(el) }));
+    if (!list.length) { toast('No products found'); return; }
+    const dir = priceAsc ? 1 : -1;
+    const withV = list.filter(x => x.v != null).sort((a, b) => (a.v - b.v) * dir);
+    const without = list.filter(x => x.v == null);
+    // Same anchoring trick as unit sort: keep products inside the results
+    // section, above Related searches / pagination widgets.
+    const container = list[0].el.parentElement;
+    const anchor = document.createElement('div');
+    anchor.style.display = 'none';
+    container.insertBefore(anchor, list[0].el);
+    withV.forEach(x => container.insertBefore(x.el, anchor));
+    without.forEach(x => container.insertBefore(x.el, anchor));
+    anchor.remove();
+    toast('Sorted ' + withV.length + ' items by price ' + (priceAsc ? 'low → high' : 'high → low') +
+      (without.length ? ' (' + without.length + ' without price at end)' : ''));
+    priceAsc = !priceAsc;
+    if (btn) btn.textContent = priceAsc ? '↑ Price' : '↓ Price';
+    window.scrollTo({ top: 0 });
+  }
+
   // ---------- feature 3: keyword filter ----------
 
   let savedKeywords = '';
@@ -326,6 +359,8 @@
     label.textContent = '';
     bar.appendChild(label);
     bar.appendChild(makeButton('⇅ Unit sort', 'Sort products by price per unit (e.g. kg)', sortByUnit));
+    const pbtn = makeButton('↑ Price', 'Sort by price; click again to flip direction', () => sortByPrice(pbtn));
+    bar.appendChild(pbtn);
     bar.appendChild(makeButton('⧉ Merge pages', 'Load the next pages into this one', mergePages));
     bar.appendChild(makeButton('☰ Keywords', 'Filter products by keywords (one per line)', keywordFilter));
     slot.parentElement.insertBefore(bar, slot);

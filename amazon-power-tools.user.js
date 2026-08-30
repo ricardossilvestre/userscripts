@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Amazon Power Tools
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.3.4
+// @version      0.4.0
 // @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
 // @author       ricardossilvestre
 // @match        https://www.amazon.co.uk/*
@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  const APT_VERSION = '0.3.4';
+  const APT_VERSION = '0.4.0';
   const SLOT_SEL = 'div.s-main-slot';
   const ITEM_SEL = 'div[data-component-type="s-search-result"]';
 
@@ -133,8 +133,8 @@
     b.textContent = label;
     b.title = title;
     b.style.cssText = BTN_CSS;
-    b.addEventListener('mouseenter', () => (b.style.background = '#F7FAFA'));
-    b.addEventListener('mouseleave', () => (b.style.background = '#fff'));
+    b.addEventListener('mouseenter', () => { if (b.dataset.on !== '1') b.style.background = '#F7FAFA'; });
+    b.addEventListener('mouseleave', () => { b.style.background = b.dataset.on === '1' ? '#FFD814' : '#fff'; });
     b.addEventListener('click', onClick);
     return b;
   }
@@ -281,6 +281,7 @@
         await new Promise(r => setTimeout(r, 400));
       }
       toast('Done: ' + loaded + ' pages, ' + items().length + ' products on this page');
+      applyFilters(); // newly loaded items must respect any active filters
     } catch (e) {
       toast('Merge failed: ' + e.message);
     } finally {
@@ -329,9 +330,56 @@
     window.scrollTo({ top: 0 });
   }
 
-  // ---------- feature 3: keyword filter ----------
+  // ---------- visibility filters (keywords / free delivery / exact search) ----------
 
   let savedKeywords = '';
+  let freeDeliveryOnly = false;
+  let exactSearchOn = false;
+
+  function norm(s) {
+    return stripDiacritics(s.toLowerCase());
+  }
+
+  // Localized "free delivery" wordings across the supported marketplaces.
+  const FREE_DEL_TERMS = [
+    'free delivery', 'free shipping', 'livraison gratuite', 'frete gratis',
+    'gratis lieferung', 'envio gratis', 'consegna gratuita', 'spedizione gratuita',
+  ];
+
+  function hasFreeDelivery(item) {
+    const d = item.querySelector('[data-cy="delivery-recipe"]');
+    const t = norm((d ? d.innerText : item.innerText) || '');
+    return FREE_DEL_TERMS.some(term => t.includes(term));
+  }
+
+  // Terms the user actually searched for, from the search box (fallback: URL).
+  function searchTerms() {
+    const box = document.getElementById('twotabsearchtextbox');
+    const q = (box && box.value) || new URLSearchParams(location.search).get('k') || '';
+    return q.split(/\s+/).map(s => norm(s.trim())).filter(Boolean);
+  }
+
+  function applyFilters() {
+    const kws = savedKeywords.split('\n').map(s => norm(s.trim())).filter(Boolean);
+    const exact = exactSearchOn ? searchTerms() : [];
+    let shown = 0, hidden = 0;
+    items().forEach(it => {
+      const t = norm(titleOf(it));
+      let ok = true;
+      if (kws.length) ok = kws.some(k => t.includes(k));
+      if (ok && exact.length) ok = exact.every(k => t.includes(k));
+      if (ok && freeDeliveryOnly) ok = hasFreeDelivery(it);
+      it.style.display = ok ? '' : 'none';
+      ok ? shown++ : hidden++;
+    });
+    return { shown, hidden, active: kws.length > 0 || exact.length > 0 || freeDeliveryOnly };
+  }
+
+  function setToggleStyle(btn, on) {
+    btn.dataset.on = on ? '1' : '0';
+    btn.style.background = on ? '#FFD814' : '#fff';
+    btn.style.borderColor = on ? '#FCD200' : '#D5D9D9';
+  }
 
   function keywordFilter() {
     dialog(
@@ -341,18 +389,34 @@
       savedKeywords + '</textarea>',
       body => {
         savedKeywords = body.querySelector('#apt-kw').value;
-        const kws = savedKeywords.split('\n').map(s => stripDiacritics(s.trim().toLowerCase())).filter(Boolean);
-        let shown = 0, hidden = 0;
-        items().forEach(it => {
-          if (!kws.length) { it.style.display = ''; return; }
-          const t = stripDiacritics(titleOf(it).toLowerCase());
-          const ok = kws.some(k => t.includes(k));
-          it.style.display = ok ? '' : 'none';
-          ok ? shown++ : hidden++;
-        });
-        toast(kws.length ? 'Showing ' + shown + ', hiding ' + hidden : 'Filter cleared');
+        const r = applyFilters();
+        toast(r.active ? 'Showing ' + r.shown + ', hiding ' + r.hidden : 'Filter cleared');
       }
     );
+  }
+
+  function toggleFreeDelivery(btn) {
+    freeDeliveryOnly = !freeDeliveryOnly;
+    setToggleStyle(btn, freeDeliveryOnly);
+    const r = applyFilters();
+    toast(freeDeliveryOnly
+      ? 'FREE delivery only: showing ' + r.shown + ', hiding ' + r.hidden
+      : (r.active ? 'FREE delivery off: showing ' + r.shown + ', hiding ' + r.hidden : 'FREE delivery filter off'));
+  }
+
+  function toggleExactSearch(btn) {
+    exactSearchOn = !exactSearchOn;
+    const terms = searchTerms();
+    if (exactSearchOn && !terms.length) {
+      exactSearchOn = false;
+      toast('No search terms found on this page');
+      return;
+    }
+    setToggleStyle(btn, exactSearchOn);
+    const r = applyFilters();
+    toast(exactSearchOn
+      ? 'Exact search "' + terms.join(' ') + '": showing ' + r.shown + ', hiding ' + r.hidden
+      : (r.active ? 'Exact search off: showing ' + r.shown + ', hiding ' + r.hidden : 'Exact search off'));
   }
 
   // ---------- toolbar ----------
@@ -379,6 +443,12 @@
     bar.appendChild(pbtn);
     bar.appendChild(makeButton('⧉ Merge pages', 'Load the next pages into this one', mergePages));
     bar.appendChild(makeButton('☰ Keywords', 'Filter products by keywords (one per line)', keywordFilter));
+    const fbtn = makeButton('🚚 FREE delivery', 'Show only products with free delivery', () => toggleFreeDelivery(fbtn));
+    bar.appendChild(fbtn);
+    const ebtn = makeButton('✓ Exact search', 'Show only products whose title contains every searched word', () => toggleExactSearch(ebtn));
+    bar.appendChild(ebtn);
+    setToggleStyle(fbtn, freeDeliveryOnly);
+    setToggleStyle(ebtn, exactSearchOn);
     slot.parentElement.insertBefore(bar, slot);
   }
 

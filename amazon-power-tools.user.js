@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Amazon Power Tools
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.3.3
+// @version      0.3.4
 // @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
 // @author       ricardossilvestre
 // @match        https://www.amazon.co.uk/*
@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  const APT_VERSION = '0.3.3';
+  const APT_VERSION = '0.3.4';
   const SLOT_SEL = 'div.s-main-slot';
   const ITEM_SEL = 'div[data-component-type="s-search-result"]';
 
@@ -31,8 +31,17 @@
   }
 
   function titleOf(item) {
+    // Newer Amazon layouts put only the brand in <h2> and the real product
+    // title in the link inside the title recipe block, so gather both.
+    const parts = [];
     const h2 = item.querySelector('h2');
-    return h2 ? h2.textContent.trim() : item.textContent.trim().slice(0, 200);
+    if (h2) parts.push(h2.textContent);
+    const link = item.querySelector(
+      '[data-cy="title-recipe"] a, a.a-link-normal.s-line-clamp-2, a.a-link-normal.s-link-style'
+    );
+    if (link && (!h2 || !h2.contains(link))) parts.push(link.textContent);
+    const t = parts.join(' ').trim();
+    return t || item.textContent.trim().slice(0, 200);
   }
 
   // Parse "1.234,56" / "1,234.56" / "2,50" / "3.5" -> float

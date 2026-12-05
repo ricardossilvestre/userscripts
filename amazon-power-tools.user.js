@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Amazon Power Tools
 // @namespace    https://github.com/ricardossilvestre/userscripts
-// @version      0.4.0
+// @version      0.4.1
 // @description  Sort by unit price, merge multiple pages, and keyword-filter Amazon search results.
 // @author       ricardossilvestre
 // @match        https://www.amazon.co.uk/*
@@ -11,6 +11,7 @@
 // @match        https://www.amazon.de/*
 // @match        https://www.amazon.es/*
 // @match        https://www.amazon.it/*
+// @match        https://www.amazon.com.au/*
 // @updateURL    https://raw.githubusercontent.com/ricardossilvestre/userscripts/main/amazon-power-tools.user.js
 // @downloadURL  https://raw.githubusercontent.com/ricardossilvestre/userscripts/main/amazon-power-tools.user.js
 // @grant        none
@@ -20,7 +21,7 @@
 (function () {
   'use strict';
 
-  const APT_VERSION = '0.4.0';
+  const APT_VERSION = '0.4.1';
   const SLOT_SEL = 'div.s-main-slot';
   const ITEM_SEL = 'div[data-component-type="s-search-result"]';
 
@@ -89,7 +90,7 @@
 
   // Find "price / qty unit" patterns in text. Handles "£1.23/kg", "(2,50 €/kg)",
   // "R$ 10,50/kg", "£0.55/100 g", "0,99 €/100 ml", "$1.99/count" ...
-  const PPU_RE = /(?:(?:£|€|\$|R\$|US\$|EUR|GBP|USD|BRL)\s*([\d.,]+)|([\d.,]+)\s*(?:£|€|\$|R\$|US\$|EUR|GBP|USD|BRL))\s*(?:\/|\bper\b|\bpor\b|\bpar\b)\s*([\d.,]*)\s*([a-zA-Z\u00C0-\u017F]+)/gi;
+  const PPU_RE = /(?:(?:£|€|\$|R\$|US\$|EUR|GBP|USD|BRL|AUD)\s*([\d.,]+)|([\d.,]+)\s*(?:£|€|\$|R\$|US\$|EUR|GBP|USD|BRL|AUD))\s*(?:\/|\bper\b|\bpor\b|\bpar\b)\s*([\d.,]*)\s*([a-zA-Z\u00C0-\u017F]+)/gi;
 
   function unitPricesIn(text) {
     const out = [];
@@ -294,7 +295,7 @@
 
   let priceAsc = true;
 
-  const PRICE_TXT_RE = /(?:£|€|\$|R\$|US\$|EUR|GBP|USD|BRL)\s?(\d[\d.,]*)|(\d[\d.,]*)\s?(?:£|€|\$|EUR)/;
+  const PRICE_TXT_RE = /(?:£|€|\$|R\$|US\$|EUR|GBP|USD|BRL|AUD)\s?(\d[\d.,]*)|(\d[\d.,]*)\s?(?:£|€|\$|EUR)/;
 
   function priceOf(item) {
     // Preferred: Amazon's price markup ("£3.51", "EUR 15,78", "R$ 21,80")
